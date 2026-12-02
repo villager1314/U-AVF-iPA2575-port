@@ -130,7 +130,7 @@ final class ConsoleLoopbackProbe {
         Class<?> imageType = Class.forName(AVF + "VirtualMachineCustomImageConfig");
         Object image = Class.forName(imageType.getName() + "$Builder").getConstructor().newInstance();
         set(image, "setName", String.class, VM);
-        set(image, "setOsName", String.class, "winavf-console-binary-echo");
+        AvfCompat.setOsNameIfAvailable(image, "winavf-console-binary-echo");
         set(image, "setKernelPath", String.class, kernel.getAbsolutePath());
 
         Class<?> configType = Class.forName(AVF + "VirtualMachineConfig");

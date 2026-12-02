@@ -24,10 +24,29 @@ final class WindowsSetupRuntime {
     // Raw AVF DeathReason values verified against guest shutdown and reboot on Tab S11.
     private static final int AVF_REBOOT = 5;
     private static final int AVF_SHUTDOWN = 3;
+    private static final String PROBE_VM = "uavf-windows-read-only-probe";
+    private static final int PROBE_SERIAL_LIMIT = 1024 * 1024;
     private static final String POST_INSTALL_STARTS = "post_install_starts";
 
     enum Phase { VERIFYING, BOOTING, WAITING_DISPLAY, DISPLAYING, DISPLAY_UNAVAILABLE, STOPPING, STOPPED, FAILED }
     enum Boot { PREVIEW, READ_ONLY_SETUP, INSTALL, INSTALLED }
+
+    enum BootMode { DEFAULT, V24, P5 }
+
+    static BootMode bootMode(Context context) {
+        String value = context.getSharedPreferences("windows_boot", Context.MODE_PRIVATE)
+                .getString("mode", BootMode.DEFAULT.name());
+        try {
+            return BootMode.valueOf(value);
+        } catch (IllegalArgumentException invalid) {
+            return BootMode.DEFAULT;
+        }
+    }
+
+    static void setBootMode(Context context, BootMode mode) {
+        context.getSharedPreferences("windows_boot", Context.MODE_PRIVATE)
+                .edit().putString("mode", mode.name()).apply();
+    }
 
     private final Context context;
     private final Boot boot;
@@ -121,16 +140,28 @@ final class WindowsSetupRuntime {
             }
             File directory = new File(context.getFilesDir(), "windows-setup-runtime");
             if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("Cannot create Windows runtime");
-            File wrapper = verifiedWrapper(directory);
+            boolean preview = boot == Boot.PREVIEW;
+            BootMode mode = boot == Boot.INSTALLED ? bootMode(context) : BootMode.DEFAULT;
+            boolean useP5 = switch (mode) {
+                case DEFAULT -> boot != Boot.INSTALLED;
+                case V24 -> false;
+                case P5 -> true;
+            };
+            File wrapper = verifiedWrapper(directory, useP5);
+            Log.i(TAG, "Windows boot=" + boot + " mode=" + mode + " wrapper=" + wrapper.getName());
+            if (boot == Boot.READ_ONLY_SETUP) {
+                if (guided) WindowsSetupDisk.requireUnapprovedSetup(disk.toPath());
+                runReadOnlyProbe(wrapper, disk, profile.matchHostCpus());
+                return;
+            }
             File nativeDir = new File(context.getApplicationInfo().nativeLibraryDir);
             avf = new WindowsAvfOwner(WindowsAvfOwner.rawConfig(context, wrapper, disk,
-                    4L * 1024 * 1024 * 1024, profile.matchHostCpus(), boot == Boot.READ_ONLY_SETUP));
+                    4L * 1024 * 1024 * 1024, profile.matchHostCpus(), preview));
             try (var uart = new WindowsKdUart(nativeDir, directory)) {
                 synchronized (this) {
                     if (stopRequested) return;
                     if (guided) {
-                        if (boot == Boot.READ_ONLY_SETUP) {
-                            // WinPE switches to guided installation when this file exists.
+                        if (preview) {
                             WindowsSetupDisk.requireUnapprovedSetup(disk.toPath());
                         } else {
                             WindowsSetupDisk.setInstallApproval(disk.toPath(), false);
@@ -217,6 +248,146 @@ final class WindowsSetupRuntime {
         }
     }
 
+    private void runReadOnlyProbe(File wrapper, File disk, boolean matchHostCpus) throws Exception {
+        File directory = context.getExternalFilesDir(null);
+        if (directory == null) throw new IOException("Windows probe report directory is unavailable");
+        File report = new File(directory, "windows-read-only-probe.log");
+        try (var log = new java.io.PrintStream(report, java.nio.charset.StandardCharsets.UTF_8)) {
+            Object probe = null;
+            try {
+                reportFrameworkInterfaces(log);
+                log.println("WRAPPER=" + wrapper.getName());
+                log.println("CONFIGURATION_BEGIN");
+                Object config = WindowsAvfOwner.configuration(context, wrapper, disk,
+                        4L * 1024 * 1024 * 1024, matchHostCpus, true, true);
+                synchronized (this) {
+                    if (stopRequested) return;
+                }
+                log.println("CREATE_BEGIN");
+                probe = AvfGuest.replaceStopped(context, PROBE_VM, config);
+                log.println("VM_CREATED");
+                try {
+                    AvfGuest.observe(probe, Runnable::run,
+                            reason -> Log.i(TAG, "Read-only probe stopped: " + reason),
+                            detail -> Log.w(TAG, "Read-only probe callback error: " + detail));
+                    log.println("CALLBACK_REGISTERED");
+                } catch (Exception | LinkageError unavailable) {
+                    log.println("CALLBACK_UNAVAILABLE");
+                    unavailable.printStackTrace(log);
+                }
+                try (var console = AvfGuest.consoleOutput(probe)) {
+                    log.println("RUN_BEGIN");
+                    AvfGuest.run(probe);
+                    synchronized (this) {
+                        if (!stopRequested) phase = Phase.BOOTING;
+                    }
+                    log.println("VM_RUNNING");
+                    try (var serialInput = openProbeConsoleInput(probe, log)) {
+                        captureProbeSerial(probe, console, log);
+                    }
+                }
+            } catch (Exception | LinkageError failure) {
+                failure.printStackTrace(log);
+                throw failure;
+            } finally {
+                if (probe != null) {
+                    try {
+                        if ("RUNNING".equals(AvfGuest.state(probe))) AvfGuest.stop(probe);
+                        AvfGuest.removeStopped(context, PROBE_VM);
+                        log.println("VM_CLEANED_UP");
+                    } catch (Exception cleanup) {
+                        retainedAfterStopFailure = probe;
+                        cleanup.printStackTrace(log);
+                        throw cleanup;
+                    }
+                }
+            }
+        }
+    }
+
+    private static void reportFrameworkInterfaces(java.io.PrintStream log) {
+        String api = "android.system.virtualmachine.";
+        reportInterface(log, api + "VirtualMachineManager", "create", String.class,
+                api + "VirtualMachineConfig");
+        reportInterface(log, api + "VirtualMachine", "run");
+        reportInterface(log, api + "VirtualMachine", "stop");
+        reportInterface(log, api + "VirtualMachine", "getStatus");
+        reportInterface(log, api + "VirtualMachine", "getConsoleOutput");
+        reportInterface(log, api + "VirtualMachine", "getConsoleInput");
+        reportInterface(log, api + "VirtualMachine", "connectVsock", long.class);
+        reportInterface(log, api + "VirtualMachine", "setCallback",
+                java.util.concurrent.Executor.class, api + "VirtualMachineCallback");
+        String config = api + "VirtualMachineConfig$Builder";
+        String image = api + "VirtualMachineCustomImageConfig";
+        reportInterface(log, config, "setCustomImageConfig", image);
+        reportInterface(log, config, "setConsoleInputDevice", String.class);
+        reportInterface(log, config, "setVmOutputCaptured", boolean.class);
+        reportInterface(log, config, "setProtectedVm", boolean.class);
+        reportInterface(log, config, "setMemoryBytes", long.class);
+        reportInterface(log, config, "setCpuTopology", int.class);
+        reportInterface(log, config, "build");
+        reportInterface(log, image + "$Builder", "setName", String.class);
+        reportInterface(log, image + "$Builder", "setOsName", String.class);
+        reportInterface(log, image + "$Builder", "setKernelPath", String.class);
+        reportInterface(log, image + "$Builder", "useNetwork", boolean.class);
+        reportInterface(log, image + "$Builder", "useAutoMemoryBalloon", boolean.class);
+        reportInterface(log, image + "$Builder", "addDisk", image + "$Disk");
+        reportInterface(log, image + "$Builder", "build");
+        reportInterface(log, image + "$Disk", "RODisk", String.class);
+    }
+
+    private static void reportInterface(java.io.PrintStream log, String owner, String method,
+                                        Object... parameterTypes) {
+        try {
+            Class<?>[] signature = new Class<?>[parameterTypes.length];
+            for (int i = 0; i < signature.length; i++) {
+                Object type = parameterTypes[i];
+                signature[i] = type instanceof Class<?> known ? known : Class.forName((String) type);
+            }
+            Class.forName(owner).getMethod(method, signature);
+            log.println("LOOKUP_OK " + owner + "." + method);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
+            log.println("LOOKUP_UNAVAILABLE " + owner + "." + method + " " + failure);
+        }
+    }
+
+    private static java.io.OutputStream openProbeConsoleInput(Object probe, java.io.PrintStream log) {
+        try {
+            var serialInput = (java.io.OutputStream) probe.getClass()
+                    .getMethod("getConsoleInput").invoke(probe);
+            log.println("CONSOLE_INPUT_STREAM_AVAILABLE=" + (serialInput != null));
+            return serialInput;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            log.println("CONSOLE_INPUT_UNAVAILABLE");
+            unavailable.printStackTrace(log);
+            return null;
+        }
+    }
+
+    private void captureProbeSerial(Object probe, java.io.InputStream console,
+                                    java.io.PrintStream log) throws Exception {
+        long deadline = android.os.SystemClock.elapsedRealtime() + 95_000;
+        byte[] buffer = new byte[4096];
+        int recorded = 0;
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            synchronized (this) {
+                if (stopRequested) break;
+            }
+            int available = console.available();
+            if (available > 0) {
+                int count = console.read(buffer, 0, Math.min(available, buffer.length));
+                if (count < 0) break;
+                int kept = Math.min(count, PROBE_SERIAL_LIMIT - recorded);
+                if (kept > 0) log.write(buffer, 0, kept);
+                recorded += kept;
+            } else {
+                if (!"RUNNING".equals(AvfGuest.state(probe))) break;
+                Thread.sleep(100);
+            }
+        }
+        log.println("\nSERIAL_BYTES_RECORDED=" + recorded);
+    }
+
     private void checkBootDeadline() {
         if (phase == Phase.BOOTING) fail("Windows Setup did not reach the kernel within the boot deadline");
     }
@@ -301,7 +472,14 @@ final class WindowsSetupRuntime {
         continueInstalled = false;
         if (retainedAfterStopFailure != null) {
             try {
-                if (!avf.hasExited(retainedAfterStopFailure)) avf.stop(retainedAfterStopFailure);
+                if (boot == Boot.READ_ONLY_SETUP) {
+                    if ("RUNNING".equals(AvfGuest.state(retainedAfterStopFailure))) {
+                        AvfGuest.stop(retainedAfterStopFailure);
+                    }
+                    AvfGuest.removeStopped(context, PROBE_VM);
+                } else if (!avf.hasExited(retainedAfterStopFailure)) {
+                    avf.stop(retainedAfterStopFailure);
+                }
                 retainedAfterStopFailure = null;
                 phase = Phase.STOPPED;
             } catch (Exception failure) {
@@ -326,16 +504,21 @@ final class WindowsSetupRuntime {
         return avf.connectVsock(current, (int) port);
     }
 
-    private File verifiedWrapper(File directory) throws Exception {
+    private File verifiedWrapper(File directory, boolean pciProbe) throws Exception {
+        String asset = pciProbe ? "u-boot-wrapper-v24-p5-probe.Image" : WRAPPER;
+        int expectedSize = pciProbe ? 1445264 : 1430912;
+        String expectedHash = pciProbe
+                ? "866D9E0CEF414FFB7C46C029C2C6660EC141F4F6F0960957D472D74258145E5B"
+                : WRAPPER_SHA;
         byte[] bytes;
-        try (var input = context.getAssets().open(WRAPPER)) {
-            bytes = input.readNBytes(1430913);
+        try (var input = context.getAssets().open(asset)) {
+            bytes = input.readNBytes(expectedSize + 1);
         }
-        if (bytes.length != 1430912 || !WRAPPER_SHA.equals(HexFormat.of().withUpperCase()
+        if (bytes.length != expectedSize || !expectedHash.equals(HexFormat.of().withUpperCase()
                 .formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)))) {
             throw new IOException("Unexpected Windows Setup wrapper identity");
         }
-        File file = new File(directory, WRAPPER);
+        File file = new File(directory, asset);
         Files.write(file.toPath(), bytes, StandardOpenOption.CREATE,
                 StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS);
         return file;

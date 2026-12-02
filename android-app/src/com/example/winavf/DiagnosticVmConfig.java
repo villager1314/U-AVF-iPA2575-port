@@ -37,7 +37,7 @@ final class DiagnosticVmConfig {
         String prefix = type.getName();
         Object image = newBuilder(prefix);
         set(image, "setName", String.class, name);
-        set(image, "setOsName", String.class, "winavf");
+        AvfCompat.setOsNameIfAvailable(image, "winavf");
         set(image, "setKernelPath", String.class, kernel.getAbsolutePath());
         if (kernelParameters != null && !kernelParameters.isEmpty()) {
             set(image, "addParam", String.class, kernelParameters);

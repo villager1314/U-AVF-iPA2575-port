@@ -27,7 +27,7 @@ final class UbuntuVmConfig {
         Class<?> imageType = Class.forName(FRAMEWORK + "VirtualMachineCustomImageConfig");
         Object image = builder(imageType, "");
         set(image, "setName", String.class, options.name());
-        set(image, "setOsName", String.class, "ubuntu-24.04.5-stock");
+        AvfCompat.setOsNameIfAvailable(image, "ubuntu-24.04.5-stock");
         set(image, "setKernelPath", String.class, media.kernel().getAbsolutePath());
         set(image, "useNetwork", boolean.class, prefs.getBoolean("linux_internet_enabled", true));
         configureAudio(imageType, image, prefs);

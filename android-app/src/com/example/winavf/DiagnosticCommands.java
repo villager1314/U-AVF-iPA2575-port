@@ -65,6 +65,7 @@ final class DiagnosticCommands {
          intent.removeExtra("show_welcome");
       }
       if (debugAction(intent, "encoded_display_probe")) this.openEncodedDisplayProof(intent);
+      if (debugAction(intent, "windows_forwarded_display")) openWindowsForwardedDisplay(intent);
       this.handleDebugBootActions(intent);
       this.handleDebugGraphicsActions(intent);
       this.handleDebugStorageAndGuestActions(intent);
@@ -159,6 +160,29 @@ final class DiagnosticCommands {
          String os = intent.getStringExtra("preview_os");
          activity.runOnUiThread(() -> host.previewBootFailure(os == null ? "Ubuntu" : os,
                intent.getBooleanExtra("preview_windows", false)));
+      }
+   }
+
+   private void openWindowsForwardedDisplay(Intent intent) {
+      intent.removeExtra("windows_forwarded_display");
+      if (host.running() || VmLifecycle.compatibilityProbeActive()) {
+         host.show("Stop the application-owned VM before opening the forwarded Windows display.");
+         return;
+      }
+      ++encodedProbeGeneration;
+      if (encodedDisplayProbe != null) encodedDisplayProbe.close();
+      encodedDisplayProbe = new EncodedDisplayProbe(activity, new ForwardedWindowsDisplay(),
+            60, () -> {}, 1920, 1200);
+      encodedDisplayProbe.show();
+   }
+
+   public static final class ForwardedWindowsDisplay {
+      public android.os.ParcelFileDescriptor connectVsock(long port) throws java.io.IOException {
+         if (port != 4055) throw new java.io.IOException("Unexpected Windows display port");
+         try (var socket = new java.net.Socket()) {
+            socket.connect(new java.net.InetSocketAddress("127.0.0.1", 44055), 1000);
+            return android.os.ParcelFileDescriptor.fromSocket(socket);
+         }
       }
    }
 

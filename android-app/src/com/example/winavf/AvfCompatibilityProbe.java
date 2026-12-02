@@ -189,7 +189,7 @@ final class AvfCompatibilityProbe {
         Class<?> image = Class.forName("android.system.virtualmachine.VirtualMachineCustomImageConfig");
         Object custom = Class.forName(image.getName() + "$Builder").getConstructor().newInstance();
         invoke(custom, "setName", String.class, VM_NAME);
-        invoke(custom, "setOsName", String.class, VM_NAME);
+        AvfCompat.setOsNameIfAvailable(custom, VM_NAME);
         invoke(custom, "setKernelPath", String.class, wrapper.getAbsolutePath());
         invoke(custom, "useAutoMemoryBalloon", boolean.class, false);
         Class<?> disk = Class.forName(image.getName() + "$Disk");

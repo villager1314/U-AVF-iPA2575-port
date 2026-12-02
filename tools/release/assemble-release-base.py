@@ -188,6 +188,8 @@ with zipfile.ZipFile(a.base) as original,zipfile.ZipFile(a.output/'resource-base
         preserved.append({'path':entry.filename,'sha256':hashlib.sha256(data).hexdigest().upper()})
     for entry in resource.infolist():result.writestr(entry,resource.read(entry.filename))
     for name,path in product_ui.items():result.writestr(name,path.read_bytes(),compress_type=zipfile.ZIP_DEFLATED)
+    probe_wrapper = repo/'android-app/assets/u-boot-wrapper-v24-p5-probe.Image'
+    result.writestr('assets/'+probe_wrapper.name, probe_wrapper.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
     for name,path in mavk_entries.items():result.writestr(name,path.read_bytes(),compress_type=zipfile.ZIP_DEFLATED)
     for name,data in windows_entries.items():result.writestr(name,data,compress_type=zipfile.ZIP_DEFLATED)
     for name,path in legal.items():result.writestr('assets/legal/'+name,path.read_bytes())

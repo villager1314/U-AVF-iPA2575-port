@@ -28,10 +28,20 @@ final class WindowsAvfOwner {
 
     static Object rawConfig(Context context, File wrapper, File disk, long memoryBytes,
                             boolean matchHostCpus, boolean readOnly) throws ReflectiveOperationException {
+        Object configuration = configuration(context, wrapper, disk, memoryBytes, matchHostCpus, readOnly, false);
+        Method toRaw = configuration.getClass().getDeclaredMethod("toVsRawConfig");
+        toRaw.setAccessible(true);
+        Object raw = toRaw.invoke(configuration);
+        return configureRawInput(raw);
+    }
+
+    static Object configuration(Context context, File wrapper, File disk, long memoryBytes,
+                                boolean matchHostCpus, boolean readOnly, boolean captureConsole)
+            throws ReflectiveOperationException {
         Class<?> custom = Class.forName("android.system.virtualmachine.VirtualMachineCustomImageConfig");
         Object customBuilder = Class.forName(custom.getName() + "$Builder").getConstructor().newInstance();
         set(customBuilder, "setName", String.class, "VmRun");
-        set(customBuilder, "setOsName", String.class, "");
+        AvfCompat.setOsNameIfAvailable(customBuilder, "");
         set(customBuilder, "setKernelPath", String.class, wrapper.getAbsolutePath());
         set(customBuilder, "useNetwork", boolean.class, false);
         set(customBuilder, "useAutoMemoryBalloon", boolean.class, true);
@@ -51,11 +61,23 @@ final class WindowsAvfOwner {
         set(builder, "setCpuTopology", int.class, topology);
         set(builder, "setConsoleInputDevice", String.class, "ttyS0");
         set(builder, "setCustomImageConfig", custom, image);
-        Method toRaw = config.getDeclaredMethod("toVsRawConfig");
-        toRaw.setAccessible(true);
-        Object raw = toRaw.invoke(builder.getClass().getMethod("build").invoke(builder));
-        Class<?> inputDevice = Class.forName("android.system.virtualizationservice.InputDevice");
-        raw.getClass().getField("inputDevices").set(raw, Array.newInstance(inputDevice, 0));
+        if (captureConsole) {
+            set(builder, "setDebugLevel", int.class, 1);
+            set(builder, "setVmOutputCaptured", boolean.class, true);
+        }
+        return builder.getClass().getMethod("build").invoke(builder);
+    }
+
+    private static Object configureRawInput(Object raw) throws ReflectiveOperationException {
+        final java.lang.reflect.Field inputDevices;
+        try {
+            inputDevices = raw.getClass().getField("inputDevices");
+        } catch (NoSuchFieldException unavailable) {
+            android.util.Log.i("UAVF-Windows-Setup",
+                    "inputDevices is not accessible; keeping framework-provided input configuration");
+            return raw;
+        }
+        inputDevices.set(raw, Array.newInstance(inputDevices.getType().getComponentType(), 0));
         return raw;
     }
 

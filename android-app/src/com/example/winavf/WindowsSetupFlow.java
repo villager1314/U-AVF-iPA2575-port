@@ -289,9 +289,7 @@ final class WindowsSetupFlow {
             return;
         }
         switch (options) {
-            case INSTALLED -> ProductDialog.show(activity, "Windows ARM64",
-                    "Загрузчик установленной Windows проверен. При первом запуске продолжится настройка системы.",
-                    "Запустить", false, () -> boot.accept(WindowsSetupRuntime.Boot.INSTALLED));
+            case INSTALLED -> offerInstalledBoot();
             case PREVIEW_AND_INSTALL -> offerSetup(true);
             case PREVIEW -> offerSetup(false);
             case PENDING_INSTALL -> ProductDialog.show(activity, "Диск Windows сохранён",
@@ -303,6 +301,17 @@ final class WindowsSetupFlow {
             case UNAVAILABLE -> ProductDialog.notice(activity, "Диск Windows подготовлен",
                     "Диск сохранён в U-AVF. Запуск Windows Setup с этого диска пока недоступен.");
         }
+    }
+
+    private void offerInstalledBoot() {
+        var modes = WindowsSetupRuntime.BootMode.values();
+        var current = WindowsSetupRuntime.bootMode(activity);
+        ProductDialog.choosePrimary(activity, "Windows ARM64",
+                "启动兼容模式 / Boot compatibility mode",
+                new String[]{"Default (V24)", "V24", "P5"}, current.ordinal(), false, index -> {
+                    WindowsSetupRuntime.setBootMode(activity, modes[index]);
+                    boot.accept(WindowsSetupRuntime.Boot.INSTALLED);
+                });
     }
 
     private void offerSetup(boolean guided) {

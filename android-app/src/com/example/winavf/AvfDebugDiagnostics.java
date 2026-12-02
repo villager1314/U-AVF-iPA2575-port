@@ -158,7 +158,7 @@ final class AvfDebugDiagnostics {
         Class<?> imageType = Class.forName(AVF + "VirtualMachineCustomImageConfig");
         Object image = Class.forName(imageType.getName() + "$Builder").getConstructor().newInstance();
         set(image, "setName", String.class, CONSOLE_VM);
-        set(image, "setOsName", String.class, "winavf-console-input-probe");
+        AvfCompat.setOsNameIfAvailable(image, "winavf-console-input-probe");
         set(image, "setKernelPath", String.class, kernel.getAbsolutePath());
         Object vm = Class.forName(AVF + "VirtualMachineConfig$Builder").getConstructor(Context.class).newInstance(context);
         set(vm, "setProtectedVm", boolean.class, false);
