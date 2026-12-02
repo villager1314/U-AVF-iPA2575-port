@@ -1,6 +1,87 @@
-# U-AVF 1.2 - Your own VM's on android.
+# U-AVF 1.2 · 在 Android 上运行虚拟机
 
-[English](#english) · [Русский](#русский) · [Releases](https://github.com/dt0-imsyu/U-AVF/releases)
+[简体中文](#简体中文) · [English](#english) · [Русский](#русский) · [上游发布](https://github.com/dt0-imsyu/U-AVF/releases)
+
+## 简体中文
+
+<img src="docs/screenshots/home.jpg" alt="U-AVF 首页上的 Ubuntu 和 Windows 工作区" width="100%">
+
+U-AVF 使用 Android 虚拟化框架（AVF），无需 root 即可在 Android 平板上运行 **Ubuntu Desktop** 和 **Windows 11 ARM64（实验性支持）**。
+
+上游针对 **联发科芯片**优化，在 **三星 Galaxy Tab S11（One UI 8.5）** 上开发和测试。其他采用 **Mali GPU** 的 ARM64 设备，包括部分 Google Tensor 设备，也可能运行，具体兼容性以实测为准。Ubuntu 和 Windows 可以同时安装，但一次只能运行一台虚拟机。
+
+本仓库维护 **iPA2575 / Android 16（API 36）** 的兼容性测试。测试源码见 [`fix/android16-api36`](https://github.com/villager1314/U-AVF-iPA2575-port/tree/fix/android16-api36)。测试包可在[本仓库的 Releases](https://github.com/villager1314/U-AVF-iPA2575-port/releases)查看。test14 为已安装的 Windows 提供 V24 和 P5 启动模式选择。
+
+### 快速开始
+
+1. 下载适合你设备的 APK。设备需要运行 **Android 16 或更新版本**，配备 ARM64 处理器，并支持自定义 AVF 虚拟机。
+2. 开启 **USB 调试**，将平板连接到装有 [Android Platform Tools](https://developer.android.com/tools/releases/platform-tools) 的电脑。以下命令使用本仓库 QA 测试包的包名。如果安装的是作者原版，请把包名换成 `com.example.winavf`。
+
+   ```sh
+   adb devices
+   adb shell pm grant com.example.winavf.releaseqa android.permission.MANAGE_VIRTUAL_MACHINE
+   adb shell pm grant com.example.winavf.releaseqa android.permission.USE_CUSTOM_VIRTUAL_MACHINE
+   ```
+
+首次启动时，U-AVF 会在设备上自动检查兼容性。如果检查失败，设备可能缺少所需功能。发送诊断报告是可选的，需要你同意。详见[隐私政策](docs/release-preparation/PRIVACY.md)。
+
+### Ubuntu Desktop
+
+1. 下载官方 [Ubuntu 24.04.5 Desktop ARM64 ISO](https://cdimage.ubuntu.com/ubuntu/releases/24.04/release/)。
+2. 在 U-AVF 中进入 **系统 → 创建工作区 → Ubuntu**，选择 ISO 并设置虚拟磁盘大小。
+3. 选择图形配置，安装 Ubuntu 后重启虚拟机。之后可从工作区启动 Ubuntu。
+
+<img src="docs/screenshots/workspace-creation.jpg" alt="创建 Ubuntu 工作区并选择 ISO、桌面环境、图形模式和资源" width="100%">
+
+<img src="docs/screenshots/starting-ubuntu.jpg" alt="Ubuntu 启动进度" width="100%">
+
+<img src="docs/screenshots/ubuntu-desktop.jpg" alt="U-AVF 中运行的 Ubuntu 24.04.5 GNOME 桌面，分辨率为 1920×1200" width="100%">
+
+视配置而定，最多可选三种图形模式：
+
+- **GNOME X11 · VirGL / H.264**：默认推荐。
+- **GNOME X11 · Mavk**：实验性图形模式。
+- **KDE Plasma X11 · Mavk**：实验性图形模式，安装时需要联网下载 KDE 软件包。
+
+如果想免安装试用 Ubuntu，可选择 **系统 → 临时 Live 会话**，并单独配置 CPU 和内存。
+
+### Windows 11 ARM64
+
+**Windows 目前的显示帧率约为 10–15 FPS。** 暂不支持音频输出，显示也仍不稳定。调整 Windows 的显示缩放可能导致画面消失。上游正在开发帧率和音频方面的更新。
+
+1. 从 [Microsoft](https://www.microsoft.com/en-us/software-download/windows11arm64) 下载 Windows 11 ARM64 ISO。
+2. 在 U-AVF 中进入 **系统 → 创建工作区 → Windows**，选好 ISO 后选择 **自动安装**。
+3. 按屏幕提示完成安装。之后可从工作区启动 Windows。
+
+上游测试过的 ISO 包括 **Windows 11 ARM64 26H2 英文版**和 **25H2 俄语版（构建号 26200.6584）**。其他镜像可能无法自动安装。
+
+<img src="docs/screenshots/windows-installer.jpg" alt="WinPE 中的 Windows ARM64 自动安装画面" width="100%">
+
+<img src="docs/screenshots/windows-desktop.jpg" alt="U-AVF 中的 Windows 11 ARM64 桌面" width="100%">
+
+### 其他功能
+
+U-AVF 支持触摸、鼠标和键盘输入，可选择捕获外接键盘的 Command 或 Windows 键等系统快捷键。设备支持时，可以调整虚拟机配置。诊断日志支持搜索、复制和导出。
+
+界面支持英语、俄语、西班牙语、德语、简体中文和日语。
+
+<img src="docs/screenshots/settings.jpg" alt="U-AVF 设置中的语言、主题、图标、镜像校验和隐私选项" width="100%">
+
+### 已知问题
+
+- **Ubuntu 安装**：最大化安装器窗口时可能明显变慢。安装完成后，常规桌面运行正常。
+- **Mavk**：两种 Mavk 配置都处于实验阶段，部分应用可能无法打开或报错。
+- **Ubuntu 应用中心**：图形问题可能导致界面显示异常或操作不稳定，仍可安装应用。
+
+### 从源码构建
+
+构建方法和依赖见 [android-app/README.md](android-app/README.md)。发布构建需要兼容的基础 APK。
+
+卸载 U-AVF 或清除应用数据可能会删除虚拟磁盘。安装自定义构建时，建议使用独立的应用 ID，避免覆盖已有的发布版。
+
+[许可证](LICENSE) · [许可范围](LICENSE_SCOPE.md) · [第三方组件](docs/release-preparation/THIRD_PARTY_COMPLIANCE.md) · [向上游报告问题](https://github.com/dt0-imsyu/U-AVF/issues)
+
+---
 
 ## English
 
